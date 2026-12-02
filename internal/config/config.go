@@ -64,8 +64,15 @@ func findConfigPath(startDir string, deps configDeps) (string, error) {
 
 	for {
 		candidate := filepath.Join(dir, DefaultConfigName)
-		if info, err := deps.statFile(candidate); err == nil && !info.IsDir() {
+		info, err := deps.statFile(candidate)
+		if err == nil {
+			if !info.Mode().IsRegular() {
+				return "", fmt.Errorf("config is not a regular file: %s", candidate)
+			}
 			return candidate, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("stat config %s: %w", candidate, err)
 		}
 
 		parent := filepath.Dir(dir)

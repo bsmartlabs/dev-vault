@@ -5,193 +5,182 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
+	"strconv"
+	"sync"
 	"testing"
 )
 
-func TestAtomicWriteFile_Success(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "out.txt")
-	data := []byte("hello")
-
-	if err := AtomicWriteFile(dest, data, 0o600, false); err != nil {
-		t.Fatalf("write: %v", err)
+func TestAtomicWriteFile(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join("sub", "out")
+	if err := AtomicWriteFile(root, path, []byte("first"), 0o600, false); err != nil {
+		t.Fatal(err)
 	}
-	got, err := os.ReadFile(dest)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if !bytes.Equal(got, data) {
-		t.Fatalf("unexpected contents: %q", string(got))
-	}
-	info, err := os.Stat(dest)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("expected perm 0600, got %o", info.Mode().Perm())
-	}
-}
-
-func TestAtomicWriteFile_Exists(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "out.txt")
-	if err := os.WriteFile(dest, []byte("x"), 0o644); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	err := AtomicWriteFile(dest, []byte("y"), 0o600, false)
-	if !errors.Is(err, ErrExists) {
+	if err := AtomicWriteFile(root, path, []byte("second"), 0o600, false); !errors.Is(err, ErrExists) {
 		t.Fatalf("expected ErrExists, got %v", err)
 	}
+	assertFile := func(want string) {
+		t.Helper()
+		got, err := ReadProjectFile(root, path)
+		if err != nil || !bytes.Equal(got, []byte(want)) {
+			t.Fatal("unexpected file contents", err)
+		}
+		info, err := os.Stat(filepath.Join(root, path))
+		if err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+			t.Fatal("expected a private file", err)
+		}
+	}
+	assertFile("first")
+	if err := AtomicWriteFile(root, path, []byte("second"), 0o600, true); err != nil {
+		t.Fatal(err)
+	}
+	assertFile("second")
 }
 
-func TestAtomicWriteFile_MkdirAllError(t *testing.T) {
-	dir := t.TempDir()
-	notADir := filepath.Join(dir, "nope")
-	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
-		t.Fatalf("seed file: %v", err)
+func TestAtomicWriteFile_NormalizesMappedPath(t *testing.T) {
+	root := t.TempDir()
+	if err := AtomicWriteFile(root, "sub/file/", []byte("fixture"), 0o600, false); err != nil {
+		t.Fatal(err)
 	}
-	dest := filepath.Join(notADir, "out.txt")
-	if err := AtomicWriteFile(dest, []byte("x"), 0o600, false); err == nil {
-		t.Fatalf("expected error")
+	if data, err := ReadProjectFile(root, "sub/file"); err != nil || string(data) != "fixture" {
+		t.Fatal("pull and push resolved different names for the same mapped file", err)
 	}
 }
 
-func TestAtomicWriteFile_OverwriteRenameFallbackSuccess(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "target")
+func TestAtomicWriteFile_PreservesExistingDirectory(t *testing.T) {
+	root := t.TempDir()
+	dest := filepath.Join(root, "target")
 	if err := os.Mkdir(dest, 0o755); err != nil {
-		t.Fatalf("seed dir: %v", err)
+		t.Fatal(err)
 	}
-	if err := AtomicWriteFile(dest, []byte("ok"), 0o600, true); err != nil {
-		t.Fatalf("write: %v", err)
+	if err := AtomicWriteFile(root, "target", []byte("fixture"), 0o600, true); err == nil {
+		t.Fatal("expected an error replacing a directory")
 	}
 	info, err := os.Stat(dest)
-	if err != nil {
-		t.Fatalf("stat: %v", err)
-	}
-	if info.IsDir() {
-		t.Fatalf("expected file, got dir")
+	if err != nil || !info.IsDir() {
+		t.Fatal("original directory was removed")
 	}
 }
 
-func TestAtomicWriteFile_OverwriteRenameFallbackRemoveError(t *testing.T) {
-	dir := t.TempDir()
-	dest := filepath.Join(dir, "target")
-	if err := os.Mkdir(dest, 0o755); err != nil {
-		t.Fatalf("seed dir: %v", err)
+func TestProjectFiles_ResolveRelativeDirectoryLink(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "config"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	// Make directory non-empty so os.Remove fails.
-	if err := os.WriteFile(filepath.Join(dest, "child"), []byte("x"), 0o644); err != nil {
-		t.Fatalf("seed child: %v", err)
+	if err := os.Symlink("config", filepath.Join(root, "current")); err != nil {
+		t.Fatal(err)
 	}
-	if err := AtomicWriteFile(dest, []byte("ok"), 0o600, true); err == nil {
-		t.Fatalf("expected error")
+	if err := AtomicWriteFile(root, "current/nested/out", []byte("fixture"), 0o600, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"config/nested/out", "current/nested/out"} {
+		if data, err := ReadProjectFile(root, path); err != nil || string(data) != "fixture" {
+			t.Fatal("expected the file through the directory and its alias", err)
+		}
 	}
 }
 
-func TestAtomicWriteFile_ErrorsViaInjection(t *testing.T) {
-	t.Run("StatError", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.stat = func(string) (os.FileInfo, error) { return nil, errors.New("boom") }
+func TestProjectFiles_RejectInvalidRootAndParent(t *testing.T) {
+	root := t.TempDir()
+	missing := filepath.Join(root, "missing")
+	if _, err := ReadProjectFile(missing, "out"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing project root, got %v", err)
+	}
+	if err := AtomicWriteFile(missing, "out", nil, 0o600, false); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing project root, got %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := AtomicWriteFile(root, "file/out", nil, 0o600, false); err == nil {
+		t.Fatal("expected error creating a directory over a regular file")
+	}
+	// An absolute link is outside the os.Root contract, even if its target is local.
+	if err := os.Symlink(root, filepath.Join(root, "absolute")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadProjectFile(root, "absolute/file"); err == nil {
+		t.Fatal("expected an absolute link to be refused")
+	}
+	if err := AtomicWriteFile(root, "absolute/out", nil, 0o600, true); err == nil {
+		t.Fatal("expected an absolute directory link to be refused")
+	}
+}
 
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, false, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
+func TestAtomicWriteFile_ConcurrentWritersWithoutOverwrite(t *testing.T) {
+	root := t.TempDir()
+	const writers = 16
+	var results [writers]error
+	var workers sync.WaitGroup
+	start := make(chan struct{})
+	for i := range writers {
+		workers.Go(func() {
+			<-start
+			results[i] = AtomicWriteFile(root, "out", []byte(strconv.Itoa(i)), 0o600, false)
+		})
+	}
+	close(start)
+	workers.Wait()
 
-	t.Run("CreateTempError", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.createTemp = func(string, string) (*os.File, error) { return nil, errors.New("boom") }
-
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, true, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
-
-	t.Run("WriteTempError", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.write = func(*os.File, []byte) (int, error) { return 0, errors.New("boom") }
-
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, true, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
-
-	t.Run("CloseTempError", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.close = func(f *os.File) error {
-			_ = f.Close()
-			return errors.New("boom")
-		}
-
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, true, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
-
-	t.Run("ChmodTempError", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.chmod = func(string, os.FileMode) error { return errors.New("boom") }
-
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, true, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
-
-	t.Run("RenameErrorOverwriteFalse", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.rename = func(string, string) error { return errors.New("boom") }
-
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, false, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
-
-	t.Run("RenameErrorOverwriteTrue", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-		deps.rename = func(string, string) error { return errors.New("boom") }
-
-		if err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, true, deps); err == nil {
-			t.Fatalf("expected error")
-		}
-	})
-
-	t.Run("RenameFallbackReturnsSecondRenameError", func(t *testing.T) {
-		dir := t.TempDir()
-		dest := filepath.Join(dir, "out.txt")
-		deps := defaultFSDeps()
-
-		attempt := 0
-		deps.rename = func(string, string) error {
-			attempt++
-			if attempt == 1 {
-				return errors.New("first rename failed")
+	winner := -1
+	for i, err := range results {
+		switch {
+		case err == nil:
+			if winner != -1 {
+				t.Fatal("multiple writers published the same file")
 			}
-			return errors.New("second rename failed")
+			winner = i
+		case !errors.Is(err, ErrExists):
+			t.Fatal(err)
 		}
-		deps.remove = func(string) error { return nil }
+	}
+	got, err := ReadProjectFile(root, "out")
+	if winner == -1 || err != nil || string(got) != strconv.Itoa(winner) {
+		t.Fatal("the successful writer's file was not preserved", err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 1 {
+		t.Fatal("expected only the published file", err)
+	}
+}
 
-		err := atomicWriteFileWithDeps(dest, []byte("x"), 0o600, true, deps)
-		if err == nil {
-			t.Fatalf("expected error")
-		}
-		if !strings.Contains(err.Error(), "second rename failed") {
-			t.Fatalf("expected second rename failure in error, got %v", err)
-		}
-	})
+func TestAtomicWriteFile_PreservesPreviousFileOnFailure(t *testing.T) {
+	failure := errors.New("filesystem failure")
+	cases := []struct {
+		name      string
+		overwrite bool
+		fail      func(*fsDeps)
+	}{
+		{"open", true, func(d *fsDeps) {
+			d.openFile = func(*os.Root, string, int, os.FileMode) (*os.File, error) { return nil, failure }
+		}},
+		{"write", true, func(d *fsDeps) { d.write = func(*os.File, []byte) (int, error) { return 0, failure } }},
+		{"chmod", true, func(d *fsDeps) { d.chmod = func(*os.File, os.FileMode) error { return failure } }},
+		{"close", true, func(d *fsDeps) { d.close = func(f *os.File) error { return errors.Join(f.Close(), failure) } }},
+		{"rename", true, func(d *fsDeps) { d.rename = func(*os.Root, string, string) error { return failure } }},
+		{"link", false, func(d *fsDeps) { d.link = func(*os.Root, string, string) error { return failure } }},
+		{"cleanup", false, func(d *fsDeps) { d.remove = func(*os.Root, string) error { return failure } }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer closeRoot(dir)
+			if err := dir.WriteFile("target", []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			deps := defaultFSDeps()
+			tc.fail(&deps)
+			err = atomicWriteFileWithDeps(dir, "target", []byte("replacement"), 0o600, tc.overwrite, deps)
+			if !errors.Is(err, failure) {
+				t.Fatal("expected the filesystem failure to reach the caller", err)
+			}
+			if data, err := dir.ReadFile("target"); err != nil || string(data) != "original" {
+				t.Fatal("failed write changed the previous file", err)
+			}
+		})
+	}
 }

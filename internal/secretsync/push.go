@@ -2,9 +2,9 @@ package secretsync
 
 import (
 	"fmt"
-	"os"
 	"time"
 
+	"github.com/bsmartlabs/dev-vault/internal/fsx"
 	"github.com/bsmartlabs/dev-vault/internal/mapping"
 	"github.com/bsmartlabs/dev-vault/internal/secretprovider"
 	"github.com/bsmartlabs/dev-vault/internal/secretworkflow"
@@ -42,7 +42,7 @@ func (s Service) readPushPayload(name string, entry mapping.Entry) ([]byte, erro
 	if err != nil {
 		return nil, fmt.Errorf("mapping %s: resolve file: %w", name, err)
 	}
-	raw, err := os.ReadFile(inPath)
+	raw, err := fsx.ReadProjectFile(s.cfg.Root, entry.File)
 	if err != nil {
 		return nil, fmt.Errorf("push %s: read %s: %w", name, inPath, err)
 	}

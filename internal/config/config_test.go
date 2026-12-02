@@ -39,6 +39,28 @@ func TestFindConfigPath(t *testing.T) {
 		}
 	})
 
+	t.Run("NearestConfigDirectoryStopsDiscovery", func(t *testing.T) {
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, DefaultConfigName), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		child := filepath.Join(root, "subproject")
+		if err := os.MkdirAll(filepath.Join(child, DefaultConfigName), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FindConfigPath(child); err == nil {
+			t.Fatal("unexpected fallback to parent project")
+		}
+	})
+
+	t.Run("PropagatesStatError", func(t *testing.T) {
+		deps := defaultConfigDeps
+		deps.statFile = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
+		if _, err := findConfigPath(t.TempDir(), deps); !errors.Is(err, os.ErrPermission) {
+			t.Fatal("expected config discovery to report the permission failure")
+		}
+	})
+
 	t.Run("FindsUpwards", func(t *testing.T) {
 		root := t.TempDir()
 		cfgPath := filepath.Join(root, DefaultConfigName)

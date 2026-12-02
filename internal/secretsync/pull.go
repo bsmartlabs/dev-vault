@@ -53,7 +53,7 @@ func (s Service) pullOne(target mapping.Target, overwrite bool) (PullResult, err
 		payload = converted
 	}
 
-	if err := fsx.AtomicWriteFile(outPath, payload, 0o600, overwrite); err != nil {
+	if err := fsx.AtomicWriteFile(s.cfg.Root, target.Entry.File, payload, 0o600, overwrite); err != nil {
 		if errors.Is(err, fsx.ErrExists) {
 			return PullResult{}, fmt.Errorf("pull %s: file exists (use --overwrite): %s", target.Name, outPath)
 		}
