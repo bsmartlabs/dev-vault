@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"github.com/bsmartlabs/dev-vault/internal/cli/selection"
 	"github.com/bsmartlabs/dev-vault/internal/mapping"
 	"github.com/bsmartlabs/dev-vault/internal/secretsync"
 )
@@ -33,6 +34,9 @@ func runOperationBatch[T any](
 }
 
 func runBatchCommand(ctx commandContext, params commandParams, spec batchCommandSpec) error {
+	if err := selection.ValidateTargetArgs(spec.all, params.args); err != nil {
+		return usageError(err)
+	}
 	runtime := newCommandRuntime(ctx, params)
 	loaded, err := runtime.loadWithPolicy(params.configPolicy)
 	if err != nil {

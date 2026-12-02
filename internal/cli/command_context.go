@@ -39,13 +39,13 @@ func newCommandInvocation(
 	}
 
 	return commandContext{
-			stdout: stdout,
-			stderr: stderr,
-			deps:   deps,
-		}, commandParams{
-			configPath:      *configPath,
-			profileOverride: *profileOverride,
-			configPolicy:    policy,
-			args:            args,
-		}, nil
+		stdout: stdout,
+		stderr: stderr,
+		deps:   deps,
+	}, commandParams{
+		configPath:      *configPath,
+		profileOverride: *profileOverride,
+		configPolicy:    policy,
+		args:            args,
+	}, nil
 }

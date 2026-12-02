@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,15 +44,24 @@ func DefaultDependencies(version, commit, date string, openSecretAPI func(cfg co
 // normalizeDashHelp converts the Go-flag-style "-help" to pflag-style "--help"
 // so that Cobra recognises it. Without this, pflag interprets "-help" as the
 // concatenation of short flags -h -e -l -p and errors on the unknown letters.
-func normalizeDashHelp(args []string) []string {
-	out := make([]string, len(args))
-	copy(out, args)
-	for i, a := range out {
-		if a == "-help" {
-			out[i] = "--help"
-		}
+func normalizeDashHelp(root *cobra.Command, args []string) []string {
+	if !slices.Contains(args, "-help") {
+		return args
+	}
+	target, _, _ := root.Find(args)
+	out := slices.Clone(args)
+	for i := 0; i < len(out); i++ {
+		a := out[i]
 		if a == "--" {
 			break
+		}
+		if a == "-help" {
+			out[i] = "--help"
+		} else if name, ok := strings.CutPrefix(a, "--"); ok {
+			// A separate option value is literal even if it looks like a flag.
+			if flag := target.Flag(name); flag != nil && flag.NoOptDefVal == "" {
+				i++
+			}
 		}
 	}
 	return out
@@ -63,10 +74,8 @@ func Run(args []string, stdout, stderr io.Writer, deps Dependencies) int {
 
 	var configPath, profileOverride string
 
-	// helpWriteErr captures write errors from Cobra's built-in -h/--help
-	// rendering. Cobra's Help() swallows write errors (always returns nil),
-	// so we use a custom HelpFunc to detect them.
-	var helpWriteErr error
+	// Cobra's HelpFunc cannot return errors to Execute.
+	var helpErr error
 
 	rootCmd := &cobra.Command{
 		Use:   "dev-vault",
@@ -99,15 +108,16 @@ Notes for automation/LLMs:
 	}
 	rootCmd.SetOut(stdout)
 	rootCmd.SetErr(stderr)
-	rootCmd.SetArgs(normalizeDashHelp(args[1:]))
 	rootCmd.CompletionOptions.HiddenDefaultCmd = true
-	rootCmd.SetHelpCommand(&cobra.Command{Hidden: true})
+	helpCmd := newHelpCmd(rootCmd, stdout)
+	rootCmd.SetHelpCommand(helpCmd)
 
 	// Override Cobra's built-in HelpFunc so write errors are not swallowed.
 	rootCmd.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
-		usage := cmd.UsageString()
-		if _, err := fmt.Fprint(cmd.OutOrStdout(), usage); err != nil {
-			helpWriteErr = err
+		if cmd == helpCmd {
+			helpErr = cmd.RunE(cmd, cmd.Flags().Args())
+		} else {
+			helpErr = outputError(writeHelp(cmd, stdout))
 		}
 	})
 
@@ -121,10 +131,14 @@ Notes for automation/LLMs:
 		newListCmd(deps, stdout, stderr, &configPath, &profileOverride),
 		newPullCmd(deps, stdout, stderr, &configPath, &profileOverride),
 		newPushCmd(deps, stdout, stderr, &configPath, &profileOverride),
-		newHelpCmd(rootCmd, stdout, stderr),
 	)
 
-	if err := rootCmd.Execute(); err != nil {
+	rootCmd.SetArgs(normalizeDashHelp(rootCmd, args[1:]))
+	err := rootCmd.Execute()
+	if err == nil {
+		err = helpErr
+	}
+	if err != nil {
 		var cmdErr *commandError
 		if errors.As(err, &cmdErr) {
 			if cmdErr.kind != commandErrorHelp {
@@ -140,63 +154,33 @@ Notes for automation/LLMs:
 		return 2
 	}
 
-	// Cobra's built-in -h/--help returns nil from Execute() even if the
-	// underlying write to stdout failed. Check the captured error.
-	if helpWriteErr != nil {
-		return exitCodeForError(outputError(helpWriteErr))
-	}
 	return 0
 }
 
-func newHelpCmd(rootCmd *cobra.Command, stdout, stderr io.Writer) *cobra.Command {
+func newHelpCmd(rootCmd *cobra.Command, stdout io.Writer) *cobra.Command {
 	return &cobra.Command{
-		Use:                "help [command]",
-		Short:              "Help about any command",
-		DisableFlagParsing: true,
-		SilenceErrors:      true,
-		SilenceUsage:       true,
+		Use:   "help [command]",
+		Short: "Help about any command",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Strip "-help" / "--help" that may leak through when
-			// DisableFlagParsing is true.
-			filtered := make([]string, 0, len(args))
-			for _, a := range args {
-				if a == "-help" || a == "--help" || a == "-h" {
-					continue
-				}
-				filtered = append(filtered, a)
-			}
-			args = filtered
-
 			if len(args) > 1 {
 				return usageError(fmt.Errorf("help accepts at most one command name, got %d arguments", len(args)))
 			}
-			if len(args) == 0 {
-				rootCmd.SetOut(stdout)
-				if err := writeUsage(rootCmd, stdout); err != nil {
-					return outputError(err)
+			target := rootCmd
+			if len(args) == 1 {
+				found, _, err := rootCmd.Find(args)
+				if err != nil || found == rootCmd || found.Name() == "help" {
+					return usageError(fmt.Errorf("unknown command for help: %s", args[0]))
 				}
-				return nil
+				target = found
 			}
-			target, _, err := rootCmd.Find(args)
-			if err != nil || target == rootCmd || target.Name() == "help" {
-				return usageError(fmt.Errorf("unknown command for help: %s", args[0]))
-			}
-			target.SetOut(stdout)
-			if err := writeUsage(target, stdout); err != nil {
-				return outputError(err)
-			}
-			return nil
+			return outputError(writeHelp(target, stdout))
 		},
 	}
 }
 
-// writeUsage renders the command's usage string to w, returning any write error.
-// Cobra's cmd.Usage() delegates to a template that may silently swallow errors;
-// this helper uses UsageString() + explicit write so the caller can handle I/O
-// failures.
-func writeUsage(cmd *cobra.Command, w io.Writer) error {
-	usage := cmd.UsageString()
-	_, err := strings.NewReader(usage).WriteTo(w)
+func writeHelp(cmd *cobra.Command, w io.Writer) error {
+	cmd.InitDefaultHelpFlag()
+	_, err := fmt.Fprintf(w, "%s\n\n%s", cmp.Or(cmd.Long, cmd.Short), cmd.UsageString())
 	return err
 }
 

@@ -58,17 +58,17 @@ func TestRunWriteFailureBranches(t *testing.T) {
 		t.Fatalf("expected unknown command write failure to return 1, got %d", code)
 	}
 
-	// "help" with no args but failing stdout → writeUsage fails → outputError.
+	// "help" with no args but failing stdout → writing help fails → outputError.
 	if code := Run([]string{"dev-vault", "help"}, &failingWriter{}, &bytes.Buffer{}, deps); code != 1 {
 		t.Fatalf("expected help usage write failure to return 1, got %d", code)
 	}
 
-	// "help list" but failing stdout → writeUsage for subcommand fails → outputError.
+	// "help list" but failing stdout → writing help for subcommand fails → outputError.
 	if code := Run([]string{"dev-vault", "help", "list"}, &failingWriter{}, &bytes.Buffer{}, deps); code != 1 {
 		t.Fatalf("expected command help write failure to return 1, got %d", code)
 	}
 
-	// "help -help" → the -help flag is stripped, treated as bare "help" → write to failingWriter.
+	// "help -help" → the -help flag on bare "help" selects root help → write to failingWriter.
 	if code := Run([]string{"dev-vault", "help", "-help"}, &failingWriter{}, &bytes.Buffer{}, deps); code != 1 {
 		t.Fatalf("expected help -help write failure to return 1, got %d", code)
 	}

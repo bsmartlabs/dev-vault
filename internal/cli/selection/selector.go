@@ -8,12 +8,19 @@ import (
 	"github.com/bsmartlabs/dev-vault/internal/mapping"
 )
 
-func SelectTargetsForMode(entries map[string]mapping.Entry, all bool, positional []string, mode mapping.Mode) ([]mapping.Target, error) {
+func ValidateTargetArgs(all bool, positional []string) error {
 	if all && len(positional) > 0 {
-		return nil, errors.New("cannot use --all with explicit secret names")
+		return errors.New("cannot use --all with explicit secret names")
 	}
 	if !all && len(positional) == 0 {
-		return nil, errors.New("no secrets specified (use --all or pass secret names)")
+		return errors.New("no secrets specified (use --all or pass secret names)")
+	}
+	return nil
+}
+
+func SelectTargetsForMode(entries map[string]mapping.Entry, all bool, positional []string, mode mapping.Mode) ([]mapping.Target, error) {
+	if err := ValidateTargetArgs(all, positional); err != nil {
+		return nil, err
 	}
 	if !mode.IsSupportedCommandMode() {
 		return nil, fmt.Errorf("unsupported command mode: %s", mode)
