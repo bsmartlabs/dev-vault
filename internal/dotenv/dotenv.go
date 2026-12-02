@@ -29,8 +29,8 @@ func Parse(data []byte) (map[string]string, error) {
 			return nil, fmt.Errorf("line %d: missing '='", lineNum)
 		}
 		key := strings.TrimSpace(line[:eq])
-		if !isValidKey(key) {
-			return nil, fmt.Errorf("line %d: invalid key %q", lineNum, key)
+		if !ValidKey(key) {
+			return nil, fmt.Errorf("line %d: invalid key", lineNum)
 		}
 
 		rawVal := strings.TrimSpace(line[eq+1:])
@@ -70,7 +70,7 @@ func Render(env map[string]string) []byte {
 	return []byte(b.String())
 }
 
-func isValidKey(s string) bool {
+func ValidKey(s string) bool {
 	if s == "" {
 		return false
 	}

@@ -22,6 +22,19 @@ func TestJSONToDotenv_RejectsNonStringValue(t *testing.T) {
 	}
 }
 
+func TestJSONToDotenv_RejectsUnrepresentableEntries(t *testing.T) {
+	for _, input := range []string{
+		`null`,
+		`{"A":null}`,
+		`{"invalid-key":"value"}`,
+		"{\"A\":\"\xff\"}",
+	} {
+		if output, err := JSONToDotenv([]byte(input)); err == nil || output != nil {
+			t.Error("invalid JSON mapping produced dotenv output")
+		}
+	}
+}
+
 func TestJSONToDotenv_InvalidPayload(t *testing.T) {
 	if _, err := JSONToDotenv([]byte("not-json")); err == nil {
 		t.Fatal("expected error for invalid payload")
@@ -41,5 +54,8 @@ func TestDotenvToJSON(t *testing.T) {
 func TestDotenvToJSON_InvalidPayload(t *testing.T) {
 	if _, err := DotenvToJSON([]byte("NOPE")); err == nil {
 		t.Fatal("expected error for invalid dotenv payload")
+	}
+	if _, err := DotenvToJSON([]byte("KEY=\xff")); err == nil {
+		t.Fatal("expected an error for a value that JSON cannot encode losslessly")
 	}
 }

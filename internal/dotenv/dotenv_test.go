@@ -59,6 +59,13 @@ func TestParse_Errors(t *testing.T) {
 	}
 }
 
+func TestParse_InvalidKeyErrorReportsOnlyLine(t *testing.T) {
+	_, err := Parse([]byte("# fixture\nmalformed key=value"))
+	if err == nil || err.Error() != "line 2: invalid key" {
+		t.Fatal("expected a line number and an invalid key diagnostic without file contents")
+	}
+}
+
 func TestRender(t *testing.T) {
 	out := Render(map[string]string{
 		"B": "b",
@@ -89,17 +96,17 @@ func TestRoundTrip(t *testing.T) {
 }
 
 func TestHelpersAndScannerError(t *testing.T) {
-	// isValidKey branches.
-	if isValidKey("") {
+	// ValidKey branches.
+	if ValidKey("") {
 		t.Fatalf("expected empty key to be invalid")
 	}
-	if !isValidKey("A1") {
+	if !ValidKey("A1") {
 		t.Fatalf("expected key with digit after first char to be valid")
 	}
-	if !isValidKey("_A") {
+	if !ValidKey("_A") {
 		t.Fatalf("expected underscore-start key to be valid")
 	}
-	if isValidKey("A-B") {
+	if ValidKey("A-B") {
 		t.Fatalf("expected dash in key to be invalid")
 	}
 
