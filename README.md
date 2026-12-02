@@ -80,7 +80,9 @@ Profile resolution precedence:
 
 1. `--profile <name>` CLI flag
 2. `.scw.json` `profile`
-3. SDK environment/default behavior
+3. `SCW_PROFILE`, then the active profile in the SDK configuration, then its default profile
+
+Shell credentials override an implicitly selected profile. A profile named in the manifest or on the command line takes precedence over shell credentials. An environment-only configuration also works.
 
 ## How It Works
 
@@ -130,6 +132,7 @@ Rules:
 - Config filename is fixed: `.scw.json`.
 - `mapping` keys are Scaleway secret names and must end with `-dev`.
 - `mapping[*].file` must be relative and cannot escape project root.
+- Use relative symlinks for paths inside the project. The CLI refuses to follow absolute symlinks. When the destination itself is a symlink, `pull` replaces that directory entry.
 - `mapping[*].mode` is required: `pull`, `push`, or `skip`.
 - `mapping[*].format` defaults to `raw` (`raw` or `dotenv`).
 - `mapping[*].path` defaults to `/`.
@@ -165,11 +168,11 @@ Notes:
 ## Behavior Guarantees
 
 - Secret payloads are never printed to stdout/stderr.
-- `pull` writes atomically and applies mode `0600` on Unix.
+- `pull` writes a temporary file and renames it into place. On Unix the replacement is atomic and the file mode is `0600`.
 - `pull` overwrites an existing target path by default.
 - `pull` reads revision selector `latest_enabled`.
 - Dotenv handling:
-  - pull: JSON object payload -> deterministic `.env`
+  - pull: a UTF-8 JSON object with valid dotenv keys and string values becomes a deterministic `.env`. Invalid input fails before the destination is replaced.
   - push: `.env` -> JSON object payload
 
 ## Exit Codes
@@ -222,6 +225,7 @@ Pipeline gates:
 - `go test` with 100.0% statement coverage enforcement
 - provider contract checks
 - multi-arch build smoke test (`linux/darwin/windows`, `amd64/arm64` where applicable)
+- file replacement tests on a native Windows runner
 
 Run GitHub Actions locally with `act`:
 
