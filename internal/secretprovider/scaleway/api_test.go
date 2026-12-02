@@ -135,7 +135,7 @@ func TestScalewaySecretAPI_AccessSecretVersion(t *testing.T) {
 	t.Run("APIError", func(t *testing.T) {
 		api := &API{api: &fakeScalewaySDK{
 			accessFn: func(*secret.AccessSecretVersionRequest, ...scw.RequestOption) (*secret.AccessSecretVersionResponse, error) {
-				return nil, errors.New("boom")
+				return nil, &scw.PermissionsDeniedError{}
 			},
 		}, region: mustRegion(t, "fr-par"), projectID: "p"}
 		_, err := api.AccessSecretVersion(secretprovider.AccessSecretVersionInput{SecretID: "s1", Revision: secretprovider.RevisionLatestEnabled})

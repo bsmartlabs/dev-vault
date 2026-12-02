@@ -40,6 +40,9 @@ func TestRunReadOnlyListSuite(t *testing.T) {
 			if req.Type == secretprovider.SecretType("not-a-secret-type") {
 				return nil, errors.New("invalid secret type \"not-a-secret-type\"")
 			}
+			if req.Type != "" {
+				return []secretprovider.SecretRecord{{Path: "/", Type: req.Type}}, nil
+			}
 			return []secretprovider.SecretRecord{}, nil
 		}}
 
@@ -65,6 +68,26 @@ func TestRunReadOnlyListSuite(t *testing.T) {
 		err := RunReadOnlyListSuite(api, "/", []secretprovider.SecretType{secretprovider.SecretTypeOpaque})
 		if err == nil || !strings.Contains(err.Error(), "list with type") {
 			t.Fatalf("expected type failure, got %v", err)
+		}
+	})
+
+	t.Run("RejectsResultsOutsideRequestedFilters", func(t *testing.T) {
+		for _, record := range []secretprovider.SecretRecord{
+			{Path: "/", Type: secretprovider.SecretTypeKeyValue},
+			{Path: "/child", Type: secretprovider.SecretTypeOpaque},
+		} {
+			api := fakeSecretAPI{listFn: func(req secretprovider.ListSecretsInput) ([]secretprovider.SecretRecord, error) {
+				if req.Type == secretprovider.SecretTypeOpaque {
+					return []secretprovider.SecretRecord{record}, nil
+				}
+				if req.Name != "" {
+					return nil, nil
+				}
+				return nil, errors.New("invalid secret type")
+			}}
+			if err := RunReadOnlyListSuite(api, "/", []secretprovider.SecretType{secretprovider.SecretTypeOpaque}); err == nil {
+				t.Error("provider returned a record outside the requested type or path")
+			}
 		}
 	})
 

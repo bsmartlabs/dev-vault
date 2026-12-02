@@ -1,7 +1,10 @@
 package scaleway
 
 import (
+	"errors"
 	"fmt"
+	"maps"
+	"os"
 	"strings"
 
 	"github.com/bsmartlabs/dev-vault/internal/config"
@@ -22,29 +25,20 @@ func Open(cfg config.Config, profileOverride string) (secretprovider.SecretAPI, 
 		return nil, fmt.Errorf("invalid region %q: %w", cfg.Region, err)
 	}
 
-	// Keep precedence explicit: env defaults first, profile override last.
-	opts := []scw.ClientOption{scw.WithEnv()}
-	if profileName != "" {
-		scwCfg, err := scw.LoadConfig()
-		if err != nil {
-			return nil, fmt.Errorf("load scaleway config: %w", err)
-		}
-		prof, err := scwCfg.GetProfile(profileName)
-		if err != nil {
-			return nil, fmt.Errorf("get scaleway profile %q: %w", profileName, err)
-		}
-		opts = append(opts, scw.WithProfile(prof))
+	profile, err := resolveProfile(profileName)
+	if err != nil {
+		return nil, err
 	}
 
-	opts = append(opts,
+	client, err := scw.NewClient(
+		scw.WithProfile(profile),
 		scw.WithDefaultOrganizationID(cfg.OrganizationID),
 		scw.WithDefaultProjectID(cfg.ProjectID),
 		scw.WithDefaultRegion(region),
 	)
-
-	client, err := scw.NewClient(opts...)
 	if err != nil {
-		return nil, fmt.Errorf("create scaleway client: %w", err)
+		// SDK validation errors can include the supplied credentials verbatim.
+		return nil, errors.New("create scaleway client: check credentials and client settings")
 	}
 
 	return &API{
@@ -52,6 +46,36 @@ func Open(cfg config.Config, profileOverride string) (secretprovider.SecretAPI, 
 		region:    region,
 		projectID: cfg.ProjectID,
 	}, nil
+}
+
+func resolveProfile(explicitName string) (*scw.Profile, error) {
+	env := scw.LoadEnvProfile()
+	cfg, err := scw.LoadConfig()
+	if err != nil {
+		var missing *scw.ConfigFileNotFoundError
+		if errors.As(err, &missing) {
+			if explicitName == "" && os.Getenv(scw.ScwActiveProfileEnv) == "" && os.Getenv(scw.ScwConfigPathEnv) == "" {
+				return env, nil
+			}
+			return nil, fmt.Errorf("load scaleway config: %w", err)
+		}
+		return nil, fmt.Errorf("load scaleway config %q: check file permissions and YAML syntax", scw.GetConfigPath())
+	}
+
+	// The SDK dereferences named profiles, including null YAML entries.
+	maps.DeleteFunc(cfg.Profiles, func(_ string, p *scw.Profile) bool { return p == nil })
+	if explicitName != "" {
+		profile, err := cfg.GetProfile(explicitName)
+		if err != nil {
+			return nil, fmt.Errorf("get scaleway profile %q: %w", explicitName, err)
+		}
+		return scw.MergeProfiles(env, profile), nil
+	}
+	profile, err := cfg.GetActiveProfile()
+	if err != nil {
+		return nil, fmt.Errorf("get active scaleway profile: %w", err)
+	}
+	return scw.MergeProfiles(profile, env), nil
 }
 
 type API struct {
@@ -114,7 +138,7 @@ func (s *API) AccessSecretVersion(req secretprovider.AccessSecretVersionInput) (
 		Revision: string(req.Revision),
 	})
 	if err != nil {
-		return nil, fmt.Errorf("scaleway access secret version: %w", err)
+		return nil, versionRequestError("access secret version", err)
 	}
 	return &secretprovider.SecretVersionRecord{
 		SecretID: resp.SecretID,
@@ -166,13 +190,27 @@ func (s *API) CreateSecretVersion(req secretprovider.CreateSecretVersionInput) (
 		DisablePrevious: req.DisablePrevious,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("scaleway create secret version: %w", err)
+		return nil, versionRequestError("create secret version", err)
 	}
 	return &secretprovider.SecretVersionRecord{
 		SecretID: resp.SecretID,
 		Revision: resp.Revision,
 		Status:   string(resp.Status),
 	}, nil
+}
+
+// Validation messages and response bodies for version requests can contain payload bytes.
+func versionRequestError(operation string, err error) error {
+	switch e := err.(type) {
+	case *scw.ResponseError:
+		return fmt.Errorf("scaleway %s: HTTP %d", operation, e.StatusCode)
+	case *scw.InvalidArgumentsError:
+		return fmt.Errorf("scaleway %s: invalid arguments", operation)
+	case scw.SdkError:
+		return fmt.Errorf("scaleway %s failed (%T)", operation, e)
+	default:
+		return fmt.Errorf("scaleway %s: request failed", operation)
+	}
 }
 
 func toScalewaySecretType(name secretprovider.SecretType) (secret.SecretType, error) {

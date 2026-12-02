@@ -25,8 +25,14 @@ func RunReadOnlyListSuite(api secretprovider.SecretAPI, path string, types []sec
 	}
 
 	for _, secretType := range types {
-		if _, err := api.ListSecrets(secretprovider.ListSecretsInput{Path: path, Type: secretType}); err != nil {
+		results, err := api.ListSecrets(secretprovider.ListSecretsInput{Path: path, Type: secretType})
+		if err != nil {
 			return fmt.Errorf("list with type %q failed: %w", secretType, err)
+		}
+		for _, record := range results {
+			if record.Type != secretType || record.Path != path {
+				return fmt.Errorf("list returned a secret outside requested type %q or path %q", secretType, path)
+			}
 		}
 	}
 
