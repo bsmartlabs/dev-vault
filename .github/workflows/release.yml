@@ -36,27 +36,18 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.release-please.outputs.tag_name }}
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
       - name: Gitleaks
-        run: |
-          set -euo pipefail
-          tag="$(curl -fsSL https://api.github.com/repos/gitleaks/gitleaks/releases/latest | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])')"
-          version="${tag#v}"
-          arch="$(uname -m)"
-          case "$arch" in
-            x86_64) arch="x64" ;;
-            aarch64|arm64) arch="arm64" ;;
-            i386|i686) arch="x32" ;;
-            *) echo "unsupported arch: $arch" >&2; exit 2 ;;
-          esac
-
-          tmp="$(mktemp -d)"
-          curl -fsSL -o "$tmp/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/${tag}/gitleaks_${version}_linux_${arch}.tar.gz"
-          tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp"
-          "$tmp/gitleaks" detect --redact --verbose
+        uses: docker://ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+        env:
+          GIT_CONFIG_COUNT: "1"
+          GIT_CONFIG_KEY_0: safe.directory
+          GIT_CONFIG_VALUE_0: /github/workspace
+        with:
+          args: git --redact --verbose .
 
       - name: Test (100% coverage)
         run: |
@@ -96,5 +87,4 @@ jobs:
           scripts/update-package-repos.sh \
             --repo bsmartlabs/dev-vault \
             --tag "${RELEASE_TAG}" \
-            --tap bsmartlabs/homebrew-dev-tools \
-            --token "${HOMEBREW_TAP_GITHUB_TOKEN}"
+            --tap bsmartlabs/homebrew-dev-tools

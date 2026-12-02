@@ -14,3 +14,4 @@ coverage*.html
 scorecard.png
 .claude/
 .omo/
+.sisyphus/

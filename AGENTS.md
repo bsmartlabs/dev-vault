@@ -5,7 +5,7 @@
 **Branch:** `main`
 
 ## OVERVIEW
-`dev-vault` is a Go 1.26 CLI that syncs Scaleway Secret Manager `*-dev` secrets with local files through a committed `.scw.json` manifest. It is safety-first: metadata may be printed, secret payload bytes never may be.
+`dev-vault` is a Go CLI that syncs Scaleway Secret Manager `*-dev` secrets with local files through a committed `.scw.json` manifest. It is safety-first: metadata may be printed, secret payload bytes never may be.
 
 ## STRUCTURE
 ```text
@@ -72,7 +72,7 @@ dev-vault/
 - Unit tests do not call live Scaleway. Use `internal/testdouble/secretapi` for CLI/service behavior.
 - Keep filesystem behavior real where practical: tests use `t.TempDir`, `os.WriteFile`, `os.ReadFile`, and verify atomic write/permission behavior.
 - Provider-sensitive behavior belongs in SDK request-shaping tests plus the read-only provider contract suite; do not mock away provider drift completely.
-- Repo contracts in `internal/repocontracts` assert workflow invariants, including `actions/setup-go@v6` with `go-version-file: go.mod`.
+- Repo contracts in `internal/repocontracts` assert workflow invariants, including `actions/setup-go` reading the Go version from `go.mod` in every job that uses it.
 
 ## COMMANDS
 ```bash
@@ -88,7 +88,7 @@ act -W .github/workflows/ci.yml -j build
 
 ## CI / RELEASE NOTES
 - CI runs on `pull_request` and `push` to `main` only.
-- CI gates: latest gitleaks download with `--redact`, exact 100% coverage, focused Scaleway adapter tests, optional live contracts with `ALLOW_CONTRACT_SKIP=1`, and multi-arch build smoke.
+- CI gates: digest-pinned Gitleaks image with `--redact`, exact 100% coverage, focused Scaleway adapter tests, optional live contracts with `ALLOW_CONTRACT_SKIP=1`, and multi-arch build smoke.
 - GoReleaser builds `linux/darwin/windows` for `amd64/arm64` except `windows/arm64`, with `CGO_ENABLED=0` and ldflags for `main.version`, `main.commit`, `main.date`.
 - Release Please creates the `v*` tag/release; publish then runs gitleaks, coverage, provider gate, GoReleaser, and best-effort Homebrew/Scoop sync.
 - Tap sync needs `HOMEBREW_TAP_GITHUB_TOKEN`; missing token skips cleanly.

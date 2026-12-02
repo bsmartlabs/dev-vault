@@ -5,21 +5,20 @@ set -euo pipefail
 # GitHub release.
 #
 # Requirements:
-# - gh must be authenticated OR you pass a token via HOMEBREW_TAP_GITHUB_TOKEN.
-# - HOMEBREW_TAP_GITHUB_TOKEN must have write access to the tap repo.
+# - Authenticate gh locally or set HOMEBREW_TAP_GITHUB_TOKEN in CI.
+# - The authenticated account must have write access to the tap repo.
 # - The release must already exist and include checksums.txt (GoReleaser default).
 #
 # Usage:
 #   scripts/update-package-repos.sh \
 #     --repo bsmartlabs/dev-vault \
 #     --tag v1.2.3 \
-#     --tap bsmartlabs/homebrew-dev-tools \
-#     --token "$HOMEBREW_TAP_GITHUB_TOKEN"
+#     --tap bsmartlabs/homebrew-dev-tools
 
 repo=""
 tag=""
 tap=""
-token=""
+token="${HOMEBREW_TAP_GITHUB_TOKEN:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -28,7 +27,7 @@ while [[ $# -gt 0 ]]; do
     --tap) tap="$2"; shift 2 ;;
     --token) token="$2"; shift 2 ;;
     -h|--help)
-      sed -n '1,120p' "$0"
+      echo "Usage: $0 --repo OWNER/REPO --tag vVERSION --tap OWNER/TAP"
       exit 0
       ;;
     *)
@@ -38,8 +37,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z "$repo" || -z "$tag" || -z "$tap" || -z "$token" ]]; then
-  echo "missing required args: --repo, --tag, --tap, --token" >&2
+if [[ -z "$repo" || -z "$tag" || -z "$tap" ]]; then
+  echo "missing required args: --repo, --tag, --tap" >&2
   exit 2
 fi
 
@@ -54,7 +53,9 @@ tmp="$(mktemp -d)"
 cleanup() { rm -rf "$tmp"; }
 trap cleanup EXIT
 
-export GH_TOKEN="$token"
+if [[ -n "$token" ]]; then
+  export GH_TOKEN="$token"
+fi
 
 echo "Downloading checksums.txt for ${repo}@${tag}..."
 gh release download "$tag" --repo "$repo" --pattern "checksums.txt" --dir "$tmp"
@@ -92,7 +93,9 @@ url_base="https://github.com/${repo}/releases/download/${tag}"
 # --- Clone tap repo ---
 
 echo "Cloning tap repo ${tap}..."
-git -c init.defaultBranch=main clone "https://x-access-token:${token}@github.com/${tap}.git" "$tmp/tap"
+git clone -c credential.https://github.com.helper= \
+  -c 'credential.https://github.com.helper=!gh auth git-credential' \
+  "https://github.com/${tap}.git" "$tmp/tap"
 
 # --- Homebrew formula ---
 

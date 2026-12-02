@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestSetupGoUsesGoModVersion(t *testing.T) {
@@ -15,28 +17,41 @@ func TestSetupGoUsesGoModVersion(t *testing.T) {
 		".github/workflows/ci.yml",
 		".github/workflows/release.yml",
 	} {
-		workflow := workflow
 		t.Run(workflow, func(t *testing.T) {
 			t.Parallel()
 
-			content := readRepoFile(t, workflow)
-			setupGoCount := strings.Count(content, "uses: actions/setup-go@v6")
-			if setupGoCount == 0 {
-				t.Fatalf("%s does not configure actions/setup-go", workflow)
+			var config struct {
+				Jobs map[string]struct {
+					Steps []struct {
+						Uses string
+						With map[string]string
+					}
+				}
+			}
+			if err := yaml.Unmarshal(readRepoFile(t, workflow), &config); err != nil {
+				t.Fatal(err)
 			}
 
-			if got := strings.Count(content, "go-version-file: go.mod"); got != setupGoCount {
-				t.Fatalf("%s should configure go-version-file for every setup-go step: got %d, want %d", workflow, got, setupGoCount)
+			found := false
+			for job, spec := range config.Jobs {
+				for _, step := range spec.Steps {
+					if !strings.HasPrefix(step.Uses, "actions/setup-go@") {
+						continue
+					}
+					found = true
+					if step.With["go-version-file"] != "go.mod" || step.With["go-version"] != "" {
+						t.Errorf("%s must configure setup-go to read the version from go.mod", job)
+					}
+				}
 			}
-
-			if strings.Contains(content, "go-version: \"1.26.x\"") {
-				t.Fatalf("%s still uses a wildcard go-version instead of go.mod", workflow)
+			if !found {
+				t.Error("workflow does not configure actions/setup-go")
 			}
 		})
 	}
 }
 
-func readRepoFile(t *testing.T, relativePath string) string {
+func readRepoFile(t *testing.T, relativePath string) []byte {
 	t.Helper()
 
 	_, file, _, ok := runtime.Caller(0)
@@ -50,5 +65,5 @@ func readRepoFile(t *testing.T, relativePath string) string {
 		t.Fatalf("read %s: %v", relativePath, err)
 	}
 
-	return string(content)
+	return content
 }
