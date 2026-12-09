@@ -1,6 +1,6 @@
 module github.com/bsmartlabs/dev-vault
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/scaleway/scaleway-sdk-go v1.41.0
