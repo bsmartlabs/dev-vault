@@ -3,7 +3,7 @@ module github.com/bsmartlabs/dev-vault
 go 1.27.5
 
 require (
-	github.com/scaleway/scaleway-sdk-go v1.43.0
+	github.com/scaleway/scaleway-sdk-go v1.44.0
 	github.com/spf13/cobra v1.10.2
 	gopkg.in/yaml.v3 v3.0.1
 )
