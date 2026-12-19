@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.4](https://github.com/bsmartlabs/dev-vault/compare/v0.1.3...v0.1.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/scaleway/scaleway-sdk-go to v1.42.0 ([#33](https://github.com/bsmartlabs/dev-vault/issues/33)) ([c11ee48](https://github.com/bsmartlabs/dev-vault/commit/c11ee48a46a1cdbbdee1c029db29045156979602))
+* **deps:** update module github.com/scaleway/scaleway-sdk-go to v1.43.0 ([#35](https://github.com/bsmartlabs/dev-vault/issues/35)) ([95bfa78](https://github.com/bsmartlabs/dev-vault/commit/95bfa78d3c7e530070579a5e4c960655b3024784))
+* **deps:** update module github.com/scaleway/scaleway-sdk-go to v1.44.0 ([#36](https://github.com/bsmartlabs/dev-vault/issues/36)) ([ccecbbb](https://github.com/bsmartlabs/dev-vault/commit/ccecbbbe534c39047dd21105ff3288954606633f))
+
 ## [0.1.3](https://github.com/bsmartlabs/dev-vault/compare/v0.1.2...v0.1.3) (2026-12-02)
 
 
